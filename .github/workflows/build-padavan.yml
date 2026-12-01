@@ -1,28 +1,19 @@
 name: Build Padavan
 
 # 用途：不把 workflow 塞进固件源码仓库，而是在这里 clone huierwsh/rt-n56u 编译。
-# 源码仓库：https://github.com/huierwsh/rt-n56u （chongshengB 3.4 树，含 MI-NANO / MI-MINI）
+# 源码仓库：https://github.com/huierwsh/rt-n56u （chongshengB 3.4 树）
+# 只出小米路由青春版（MI-NANO，MT7628 / 16MB NOR / 64MB RAM），纯上网版，无任何插件。
 #
-# 原版三个坑已修：
+# 已修过的坑：
 #   1. runs-on: ubuntu-18.04 -> 镜像已退役，job 永远 "Waiting for a runner"
-#   2. TNAME 写死 NEWIFI3 -> 改成手动选择机型
-#   3. 预置 adguardhome=y 等一堆插件 -> 全关（MI-NANO 只有 16MB NOR）
-#
-# 又修一个（2026-12-01）：trunk/tools/Makefile 写死从 gomirrors.org 下 go1.15.2，
-# 该镜像已挂（curl 只回 11 字节 -> tar 报 not in gzip format -> make Error 2 -> CI exit 2）。
-# 现在预先从 dl.google.com 拉官方 tarball 放到它期望的位置，跳过下载。
+#   2. TNAME 写死 NEWIFI3 -> 固定为 MI-NANO
+#   3. 预置 adguardhome=y 等一堆插件 -> 全关（含 ttyd）
+#   4. trunk/tools/Makefile 写死从 gomirrors.org 下 go1.15.2，该镜像已挂
+#      （curl 只回 11 字节 -> tar 报 not in gzip format -> make Error 2 -> CI exit 2）
+#      现在预先从 dl.google.com 拉官方 tarball 放到它期望的位置，跳过下载。
 
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        description: 'Select model'
-        type: choice
-        default: MI-NANO
-        options:
-          - MI-NANO
-          - MI-MINI
-          - both
   watch:
     types: [started]
 
@@ -30,15 +21,14 @@ permissions:
   contents: write
   actions: write
 
+env:
+  TARGET: MI-NANO
+
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build MI-NANO
     runs-on: ubuntu-22.04
     if: github.event.repository.owner.id == github.event.sender.id
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJSON( (inputs.target == '' || inputs.target == 'both') && '["MI-NANO","MI-MINI"]' || format('["{0}"]', inputs.target) ) }}
 
     steps:
       - name: Initialization environment
@@ -72,14 +62,11 @@ jobs:
           /opt/rt-n56u/trunk/tools/go/go/bin/go version
 
       - name: Build Firmware
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
           set -e
-          m="$TARGET"
           cd /opt/rt-n56u/trunk
-          test -f "configs/templates/$m.config" || { echo "configs/templates/$m.config not found"; exit 1; }
-          cp -f "configs/templates/$m.config" .config
+          test -f "configs/templates/$TARGET.config" || { echo "configs/templates/$TARGET.config not found"; exit 1; }
+          cp -f "configs/templates/$TARGET.config" .config
           sed -i '/^CONFIG_FIRMWARE_INCLUDE_\(MENTOHUST\|SOFTETHERVPN_SERVER\|SOFTETHERVPN_CLIENT\|SOFTETHERVPN_CMD\|SCUTCLIENT\|SHADOWSOCKS\|SSOBFS\|SSSERVER\|DNSFORWARDER\|ADBYBY\|FRPC\|FRPS\|TUNSAFE\|ALIDDNS\|SMARTDNS\|SMARTDNSBIN\|SRELAY\|TROJAN\|KOOLPROXY\|CADDY\|CADDYBIN\|KUMASOCKS\|ADGUARDHOME\|IPT2SOCKS\|MICROSOCKS\|WYY\|WYYBIN\|V2RAY\|ZEROTIER\|VLMCSD\|TTYD\)=/d' .config
           for k in MENTOHUST SOFTETHERVPN_SERVER SOFTETHERVPN_CLIENT SOFTETHERVPN_CMD SCUTCLIENT \
                    SHADOWSOCKS SSOBFS SSSERVER DNSFORWARDER ADBYBY FRPC FRPS TUNSAFE ALIDDNS \
@@ -89,7 +76,7 @@ jobs:
           done
           sed -i "s#^CONFIG_TOOLCHAIN_DIR=.*#CONFIG_TOOLCHAIN_DIR=/opt/rt-n56u/toolchain-mipsel#" .config
           sudo ./clear_tree_simple
-          sudo ./build_firmware_modify "$m" 0
+          sudo ./build_firmware_modify "$TARGET" 0
           ls -l images/
           sudo mv -f images/*.trx /opt/images/
 
@@ -97,7 +84,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.target }}-${{ env.BUILD_DATE }}-${{ job.status }}
+          name: MI-NANO-${{ env.BUILD_DATE }}-${{ job.status }}
           path: /opt/images/*.trx
           if-no-files-found: ignore
 
@@ -106,8 +93,8 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           commit: ${{ github.sha }}
-          tag: mi-${{ env.BUILD_DATE }}-${{ matrix.target }}
-          name: MI ${{ matrix.target }} ${{ env.BUILD_DATE }}
+          tag: mi-nano-${{ env.BUILD_DATE }}
+          name: MI-NANO ${{ env.BUILD_DATE }}
           artifacts: /opt/images/*.trx
           allowUpdates: true
           omitBodyDuringUpdate: true
