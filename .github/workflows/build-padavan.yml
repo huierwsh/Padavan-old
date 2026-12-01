@@ -84,10 +84,9 @@ jobs:
           for k in MENTOHUST SOFTETHERVPN_SERVER SOFTETHERVPN_CLIENT SOFTETHERVPN_CMD SCUTCLIENT \
                    SHADOWSOCKS SSOBFS SSSERVER DNSFORWARDER ADBYBY FRPC FRPS TUNSAFE ALIDDNS \
                    SMARTDNS SMARTDNSBIN SRELAY TROJAN KOOLPROXY CADDY CADDYBIN KUMASOCKS \
-                   ADGUARDHOME IPT2SOCKS MICROSOCKS WYY WYYBIN V2RAY ZEROTIER VLMCSD; do
+                   ADGUARDHOME IPT2SOCKS MICROSOCKS WYY WYYBIN V2RAY ZEROTIER VLMCSD TTYD; do
             echo "CONFIG_FIRMWARE_INCLUDE_${k}=n" >> .config
           done
-          echo "CONFIG_FIRMWARE_INCLUDE_TTYD=y" >> .config
           sed -i "s#^CONFIG_TOOLCHAIN_DIR=.*#CONFIG_TOOLCHAIN_DIR=/opt/rt-n56u/toolchain-mipsel#" .config
           sudo ./clear_tree_simple
           sudo ./build_firmware_modify "$m" 0
