@@ -5,8 +5,8 @@ name: Build MI-NANO (padavan-ng)
 #
 # 为什么用容器：镜像 registry.gitlab.com/hadzhioglu/padavan-ng 里工具链和依赖都齐，
 # 不用现场编 crosstool，也不会碰到 chongshengB 那棵树里的 gomirrors 死链。
-# 工具链另外从 GitLab packages 下（tzst，解到 padavan-ng/ 根目录，正好对应
-# build_firmware.sh 里的 CONFIG_TOOLCHAIN_DIR=${ROOTDIR}/../toolchain/out）。
+# 工具链另外从 GitLab packages 下（tzst，顶层就是 toolchain/out，解到 padavan-ng/ 根目录
+# 正好对应 build_firmware.sh 里的 CONFIG_TOOLCHAIN_DIR=${ROOTDIR}/../toolchain/out）。
 
 on:
   workflow_dispatch:
@@ -52,15 +52,19 @@ jobs:
           set -e
           cd padavan-ng/trunk
           cp configs/templates/xiaomi/mi-nano.config .config
-          # 用不上的都关掉：CIFS/SMB、tcpdump、多语言（只留英文+简中）
+          # 用不上的都关掉：CIFS/SMB、tcpdump
           for k in CIFS TCPDUMP; do
             sed -i "s/^CONFIG_FIRMWARE_INCLUDE_${k}=y/#CONFIG_FIRMWARE_INCLUDE_${k}=y/" .config
           done
-          sed -i 's/^CONFIG_FIRMWARE_INCLUDE_LANG_RU=y/#CONFIG_FIRMWARE_INCLUDE_LANG_RU=y/' .config
-          grep -q '^CONFIG_FIRMWARE_INCLUDE_LANG_CN=y' .config || \
-            sed -i 's/^#CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/' .config
+          # 语言只要中文：先把所有 LANG_* 全关，再单独开简中
+          sed -i 's/^CONFIG_FIRMWARE_INCLUDE_LANG_\([A-Z]*\)=y/#CONFIG_FIRMWARE_INCLUDE_LANG_\1=y/' .config
+          if grep -q 'FIRMWARE_INCLUDE_LANG_CN' .config; then
+            sed -i 's/^#CONFIG_FIRMWARE_INCLUDE_LANG_CN=y$/CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/' .config
+          else
+            echo 'CONFIG_FIRMWARE_INCLUDE_LANG_CN=y' >> .config
+          fi
           echo "---- 关键项 ----"
-          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)|^CONFIG_FIRMWARE_INCLUDE_(SHORTCUT_FE|LANG_CN|LANG_RU|CIFS|TCPDUMP)' .config
+          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)|^CONFIG_FIRMWARE_INCLUDE_(SHORTCUT_FE|LANG_|CIFS|TCPDUMP)' .config
 
       - name: Build firmware
         run: |
