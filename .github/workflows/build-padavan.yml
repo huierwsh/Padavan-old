@@ -1,100 +1,87 @@
-name: Build Padavan
+name: Build MI-NANO (padavan-ng)
 
-# 用途：不把 workflow 塞进固件源码仓库，而是在这里 clone huierwsh/rt-n56u 编译。
-# 源码仓库：https://github.com/huierwsh/rt-n56u （chongshengB 3.4 树）
-# 只出小米路由青春版（MI-NANO，MT7628 / 16MB NOR / 64MB RAM），纯上网版，无任何插件。
+# 方案：TW641/padavan-ng（3.4 树，目前在维护的版本）+ 官方预构建容器镜像
+# 编小米路由青春版 MI-NANO（MT7628 / 16MB NOR / 64MB RAM），插件基本全关，只做上网。
 #
-# 已修过的坑：
-#   1. runs-on: ubuntu-18.04 -> 镜像已退役，job 永远 "Waiting for a runner"
-#   2. TNAME 写死 NEWIFI3 -> 固定为 MI-NANO
-#   3. 预置 adguardhome=y 等一堆插件 -> 全关（含 ttyd）
-#   4. trunk/tools/Makefile 写死从 gomirrors.org 下 go1.15.2，该镜像已挂
-#      （curl 只回 11 字节 -> tar 报 not in gzip format -> make Error 2 -> CI exit 2）
-#      现在预先从 dl.google.com 拉官方 tarball 放到它期望的位置，跳过下载。
+# 为什么用容器：镜像 registry.gitlab.com/hadzhioglu/padavan-ng 里工具链和依赖都齐，
+# 不用现场编 crosstool，也不会碰到 chongshengB 那棵树里的 gomirrors 死链。
+# 工具链另外从 GitLab packages 下（tzst，解到 padavan-ng/ 根目录，正好对应
+# build_firmware.sh 里的 CONFIG_TOOLCHAIN_DIR=${ROOTDIR}/../toolchain/out）。
 
 on:
   workflow_dispatch:
-  watch:
-    types: [started]
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 env:
-  TARGET: MI-NANO
+  SOURCE_REPO: https://github.com/TW641/padavan-ng
+  SOURCE_BRANCH: master
+  TOOLCHAIN_URL: https://gitlab.com/api/v4/projects/hadzhioglu%2Fpadavan-ng/packages/generic/toolchain/latest/toolchain.tzst
 
 jobs:
   build:
     name: Build MI-NANO
-    runs-on: ubuntu-22.04
-    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-24.04
+    container: registry.gitlab.com/hadzhioglu/padavan-ng
+    defaults:
+      run:
+        shell: bash
 
     steps:
-      - name: Initialization environment
-        env:
-          DEBIAN_FRONTEND: noninteractive
+      - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get -y install unzip libtool-bin curl cmake gperf gawk flex bison vim-common fakeroot \
-            cpio git python3-docutils gettext automake autopoint texinfo build-essential help2man \
-            pkg-config zlib1g-dev libgmp3-dev libmpc-dev libmpfr-dev libncurses5-dev libltdl-dev wget
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            autoconf automake autopoint bison build-essential ca-certificates cmake cpio \
+            curl fakeroot flex gawk gettext git gperf help2man jq libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses5-dev libssl-dev libtool libtool-bin \
+            pkg-config python3 python3-docutils texinfo unzip vim-common xz-utils zip \
+            zlib1g-dev zstd
           echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
 
-      - name: Clone source and toolchain
+      - name: Fetch source and toolchain
         run: |
           set -e
-          git clone --depth=1 https://github.com/huierwsh/rt-n56u.git /opt/rt-n56u
-          cd /opt/rt-n56u/toolchain-mipsel
-          sh dl_toolchain.sh
-          ls -d toolchain-3.4.x
-          mkdir -p /opt/images/
+          git clone --depth 1 -b "$SOURCE_BRANCH" "$SOURCE_REPO" padavan-ng
+          curl -fsSL "$TOOLCHAIN_URL" | tar -C padavan-ng --zstd -xf -
+          ls padavan-ng/toolchain/out/bin | head -3
 
-      - name: Pre-seed Go 1.15.2
+      - name: Select MI-NANO config
         run: |
           set -e
-          mkdir -p /opt/rt-n56u/trunk/tools/go
-          if [ ! -x /opt/rt-n56u/trunk/tools/go/go/bin/go ]; then
-            curl -fsSL --retry 3 -o /opt/rt-n56u/trunk/tools/go/go1.15.2.linux-amd64.tar.gz \
-              https://dl.google.com/go/go1.15.2.linux-amd64.tar.gz
-            tar -zxf /opt/rt-n56u/trunk/tools/go/go1.15.2.linux-amd64.tar.gz -C /opt/rt-n56u/trunk/tools/go
-          fi
-          /opt/rt-n56u/trunk/tools/go/go/bin/go version
-
-      - name: Build Firmware
-        run: |
-          set -e
-          cd /opt/rt-n56u/trunk
-          test -f "configs/templates/$TARGET.config" || { echo "configs/templates/$TARGET.config not found"; exit 1; }
-          cp -f "configs/templates/$TARGET.config" .config
-          sed -i '/^CONFIG_FIRMWARE_INCLUDE_\(MENTOHUST\|SOFTETHERVPN_SERVER\|SOFTETHERVPN_CLIENT\|SOFTETHERVPN_CMD\|SCUTCLIENT\|SHADOWSOCKS\|SSOBFS\|SSSERVER\|DNSFORWARDER\|ADBYBY\|FRPC\|FRPS\|TUNSAFE\|ALIDDNS\|SMARTDNS\|SMARTDNSBIN\|SRELAY\|TROJAN\|KOOLPROXY\|CADDY\|CADDYBIN\|KUMASOCKS\|ADGUARDHOME\|IPT2SOCKS\|MICROSOCKS\|WYY\|WYYBIN\|V2RAY\|ZEROTIER\|VLMCSD\|TTYD\)=/d' .config
-          for k in MENTOHUST SOFTETHERVPN_SERVER SOFTETHERVPN_CLIENT SOFTETHERVPN_CMD SCUTCLIENT \
-                   SHADOWSOCKS SSOBFS SSSERVER DNSFORWARDER ADBYBY FRPC FRPS TUNSAFE ALIDDNS \
-                   SMARTDNS SMARTDNSBIN SRELAY TROJAN KOOLPROXY CADDY CADDYBIN KUMASOCKS \
-                   ADGUARDHOME IPT2SOCKS MICROSOCKS WYY WYYBIN V2RAY ZEROTIER VLMCSD TTYD; do
-            echo "CONFIG_FIRMWARE_INCLUDE_${k}=n" >> .config
+          cd padavan-ng/trunk
+          cp configs/templates/xiaomi/mi-nano.config .config
+          # 用不上的都关掉：CIFS/SMB、tcpdump、多语言（只留英文+简中）
+          for k in CIFS TCPDUMP; do
+            sed -i "s/^CONFIG_FIRMWARE_INCLUDE_${k}=y/#CONFIG_FIRMWARE_INCLUDE_${k}=y/" .config
           done
-          sed -i "s#^CONFIG_TOOLCHAIN_DIR=.*#CONFIG_TOOLCHAIN_DIR=/opt/rt-n56u/toolchain-mipsel#" .config
-          sudo ./clear_tree_simple
-          sudo ./build_firmware_modify "$TARGET" 0
-          ls -l images/
-          sudo mv -f images/*.trx /opt/images/
+          sed -i 's/^CONFIG_FIRMWARE_INCLUDE_LANG_RU=y/#CONFIG_FIRMWARE_INCLUDE_LANG_RU=y/' .config
+          grep -q '^CONFIG_FIRMWARE_INCLUDE_LANG_CN=y' .config || \
+            sed -i 's/^#CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/' .config
+          echo "---- 关键项 ----"
+          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)|^CONFIG_FIRMWARE_INCLUDE_(SHORTCUT_FE|LANG_CN|LANG_RU|CIFS|TCPDUMP)' .config
 
-      - name: Upload artifact
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          cd padavan-ng/trunk
+          ./clear_tree.sh > /dev/null 2>&1 || true
+          ./build_firmware.sh 2>&1 | tee build.log
+          ls -l images/
+
+      - name: Upload firmware
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: MI-NANO-${{ env.BUILD_DATE }}-${{ job.status }}
-          path: /opt/images/*.trx
+          path: padavan-ng/trunk/images/*.trx
           if-no-files-found: ignore
 
-      - name: Upload to release
-        if: success()
-        uses: ncipollo/release-action@v1
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
         with:
-          commit: ${{ github.sha }}
-          tag: mi-nano-${{ env.BUILD_DATE }}
-          name: MI-NANO ${{ env.BUILD_DATE }}
-          artifacts: /opt/images/*.trx
-          allowUpdates: true
-          omitBodyDuringUpdate: true
+          name: build-log-${{ env.BUILD_DATE }}-${{ job.status }}
+          path: padavan-ng/trunk/build.log
+          if-no-files-found: ignore
