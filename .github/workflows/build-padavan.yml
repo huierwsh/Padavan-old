@@ -7,6 +7,10 @@ name: Build Padavan
 #   1. runs-on: ubuntu-18.04 -> 镜像已退役，job 永远 "Waiting for a runner"
 #   2. TNAME 写死 NEWIFI3 -> 改成手动选择机型
 #   3. 预置 adguardhome=y 等一堆插件 -> 全关（MI-NANO 只有 16MB NOR）
+#
+# 又修一个（2026-12-01）：trunk/tools/Makefile 写死从 gomirrors.org 下 go1.15.2，
+# 该镜像已挂（curl 只回 11 字节 -> tar 报 not in gzip format -> make Error 2 -> CI exit 2）。
+# 现在预先从 dl.google.com 拉官方 tarball 放到它期望的位置，跳过下载。
 
 on:
   workflow_dispatch:
@@ -53,7 +57,19 @@ jobs:
           git clone --depth=1 https://github.com/huierwsh/rt-n56u.git /opt/rt-n56u
           cd /opt/rt-n56u/toolchain-mipsel
           sh dl_toolchain.sh
+          ls -d toolchain-3.4.x
           mkdir -p /opt/images/
+
+      - name: Pre-seed Go 1.15.2
+        run: |
+          set -e
+          mkdir -p /opt/rt-n56u/trunk/tools/go
+          if [ ! -x /opt/rt-n56u/trunk/tools/go/go/bin/go ]; then
+            curl -fsSL --retry 3 -o /opt/rt-n56u/trunk/tools/go/go1.15.2.linux-amd64.tar.gz \
+              https://dl.google.com/go/go1.15.2.linux-amd64.tar.gz
+            tar -zxf /opt/rt-n56u/trunk/tools/go/go1.15.2.linux-amd64.tar.gz -C /opt/rt-n56u/trunk/tools/go
+          fi
+          /opt/rt-n56u/trunk/tools/go/go/bin/go version
 
       - name: Build Firmware
         env:
@@ -78,18 +94,11 @@ jobs:
           ls -l images/
           sudo mv -f images/*.trx /opt/images/
 
-      - name: Dump build log on failure
-        if: failure()
-        run: |
-          for f in /opt/rt-n56u/trunk/build*.log /opt/rt-n56u/trunk/*.log; do
-            [ -f "$f" ] && { echo "=========== $f ==========="; tail -n 80 "$f"; }
-          done
-
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.target }}-${{ env.BUILD_DATE }}
+          name: ${{ matrix.target }}-${{ env.BUILD_DATE }}-${{ job.status }}
           path: /opt/images/*.trx
           if-no-files-found: ignore
 
