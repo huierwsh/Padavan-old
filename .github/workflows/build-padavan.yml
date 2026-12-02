@@ -3,16 +3,13 @@ name: Build MI-NANO (padavan-ng)
 # 方案：TW641/padavan-ng（3.4 树，目前在维护的版本）+ 官方预构建容器镜像
 # 编小米路由青春版 MI-NANO（MT7628 / 16MB NOR / 64MB RAM），插件基本全关，只做上网。
 #
-# 为什么用容器：镜像 registry.gitlab.com/hadzhioglu/padavan-ng 里工具链和依赖都齐，
-# 不用现场编 crosstool，也不会碰到 chongshengB 那棵树里的 gomirrors 死链。
-# 工具链另外从 GitLab packages 下（tzst，顶层就是 toolchain/out，解到 padavan-ng/ 根目录
-# 正好对应 build_firmware.sh 里的 CONFIG_TOOLCHAIN_DIR=${ROOTDIR}/../toolchain/out）。
+# 产物两份：Actions artifact（含日志，方便排错）+ GitHub Release（方便直接下载刷机）
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   SOURCE_REPO: https://github.com/TW641/padavan-ng
@@ -89,3 +86,18 @@ jobs:
           name: build-log-${{ env.BUILD_DATE }}-${{ job.status }}
           path: padavan-ng/trunk/build.log
           if-no-files-found: ignore
+
+      # 容器里没有 checkout 仓库，release 靠 github 上下文，不需要工作区文件
+      - name: Publish release
+        if: success()
+        uses: ncipollo/release-action@v1
+        with:
+          commit: ${{ github.sha }}
+          tag: mi-nano-${{ env.BUILD_DATE }}-${{ github.run_number }}
+          name: MI-NANO ${{ env.BUILD_DATE }}
+          body: |
+            MI-NANO（小米路由青春版，MT7628 / 16MB NOR / 64MB RAM）
+            纯上网版：插件全关，仅简体中文，含 SFE 快转，编译自 padavan-ng master。
+          artifacts: padavan-ng/trunk/images/*.trx
+          allowUpdates: true
+          omitBodyDuringUpdate: true
