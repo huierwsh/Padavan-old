@@ -1,7 +1,7 @@
 name: Build MI-NANO (padavan-ng)
 
 # 方案：TW641/padavan-ng（3.4 树，目前在维护的版本）+ 官方预构建容器镜像
-# 编小米路由青春版 MI-NANO（MT7628 / 16MB NOR / 64MB RAM），插件基本全关，只做上网。
+# 编小米路由青春版 MI-NANO（MT7628 / 16MB NOR / 64MB RAM），**AP 模式专用**。
 #
 # 产物两份：Actions artifact（含日志，方便排错）+ GitHub Release（方便直接下载刷机）
 
@@ -44,15 +44,23 @@ jobs:
           curl -fsSL "$TOOLCHAIN_URL" | tar -C padavan-ng --zstd -xf -
           ls padavan-ng/toolchain/out/bin | head -3
 
-      - name: Select MI-NANO config
+      - name: Select MI-NANO config (AP 精简)
         run: |
           set -e
           cd padavan-ng/trunk
           cp configs/templates/xiaomi/mi-nano.config .config
-          # 用不上的都关掉：CIFS/SMB、tcpdump
-          for k in CIFS TCPDUMP; do
+
+          # AP 模式下用不上的一律关掉：
+          #   CIFS/SMB 客户端、tcpdump 抓包
+          #   OPENVPN / EOIP / EAP_PEAP：只有当网关拨号或连企业 WiFi 才用
+          #   DNSCRYPT / DOH / STUBBY / QUIC：加密 DNS，AP 不对外提供 DNS
+          #   DDNS_SSL / XUPNPD（UPnP）/ WPAD（代理自动发现）/ SHORTCUT_FE（小米快捷连）
+          #   SFTP / OPENSSL_EXE：传文件工具与 openssl 命令行，库本身保留（后台 https 要用）
+          for k in CIFS TCPDUMP OPENVPN EOIP EAP_PEAP DNSCRYPT DOH STUBBY QUIC \
+                   DDNS_SSL XUPNPD WPAD SHORTCUT_FE SFTP OPENSSL_EXE; do
             sed -i "s/^CONFIG_FIRMWARE_INCLUDE_${k}=y/#CONFIG_FIRMWARE_INCLUDE_${k}=y/" .config
           done
+
           # 语言只要中文：先把所有 LANG_* 全关，再单独开简中
           sed -i 's/^CONFIG_FIRMWARE_INCLUDE_LANG_\([A-Z]*\)=y/#CONFIG_FIRMWARE_INCLUDE_LANG_\1=y/' .config
           if grep -q 'FIRMWARE_INCLUDE_LANG_CN' .config; then
@@ -60,8 +68,11 @@ jobs:
           else
             echo 'CONFIG_FIRMWARE_INCLUDE_LANG_CN=y' >> .config
           fi
+
+          echo "---- 仍然开启的可选组件 ----"
+          grep -E '^CONFIG_FIRMWARE_INCLUDE_[A-Z0-9_]+=y' .config | sed 's/^/  /'
           echo "---- 关键项 ----"
-          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)|^CONFIG_FIRMWARE_INCLUDE_(SHORTCUT_FE|LANG_|CIFS|TCPDUMP)' .config
+          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)' .config
 
       - name: Build firmware
         run: |
@@ -94,10 +105,12 @@ jobs:
         with:
           commit: ${{ github.sha }}
           tag: mi-nano-${{ env.BUILD_DATE }}-${{ github.run_number }}
-          name: MI-NANO ${{ env.BUILD_DATE }}
+          name: MI-NANO ${{ env.BUILD_DATE }} AP
           body: |
             MI-NANO（小米路由青春版，MT7628 / 16MB NOR / 64MB RAM）
-            纯上网版：插件全关，仅简体中文，含 SFE 快转，编译自 padavan-ng master。
+
+            AP 模式精简版：仅简体中文，保留 SSH / https 后台 / SFE 快转 / QoS（IMQ+IFB）/ ZRAM / curl / ipset。
+            已剔除：OpenVPN、EoIP、企业级 WiFi 认证、dnscrypt/DOH/stubby/QUIC、DDNS、UPnP、WPAD、小米快捷连、SFTP、openssl 命令行、CIFS、tcpdump。
           artifacts: padavan-ng/trunk/images/*.trx
           allowUpdates: true
           omitBodyDuringUpdate: true
